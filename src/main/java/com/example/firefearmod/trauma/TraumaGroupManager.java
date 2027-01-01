@@ -34,7 +34,7 @@ public class TraumaGroupManager extends SimpleJsonResourceReloadListener {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final String FOLDER = "trauma_groups";
-    private static int dataVersion = 0;
+    private static volatile int dataVersion = 0;
 
     private static volatile Map<ResourceLocation, TraumaGroup> groups = Collections.emptyMap();
 
@@ -49,8 +49,6 @@ public class TraumaGroupManager extends SimpleJsonResourceReloadListener {
     @Override
     protected void apply(Map<ResourceLocation, JsonElement> jsons, ResourceManager resourceManager, ProfilerFiller profiler) {
         Map<ResourceLocation, TraumaGroup> newGroups = new HashMap<>();
-        dataVersion++;
-        LOGGER.info("TraumaGroupManager applying changes. New dataVersion: {}", dataVersion);
         int maxStages = ConfigHolder.MAX_TRAUMA_STAGES_PER_GROUP.get();
         for (Map.Entry<ResourceLocation, JsonElement> entry : jsons.entrySet()) {
             ResourceLocation fileId = entry.getKey();
@@ -76,8 +74,19 @@ public class TraumaGroupManager extends SimpleJsonResourceReloadListener {
                 LOGGER.error("Failed to parse trauma group JSON {}: {}", fileId, e.getMessage());
             }
         }
+        List<TraumaGroup> sortedList = new ArrayList<>(newGroups.values());
+        sortedList.sort((g1, g2) -> {
+            int c1 = g1.conditions() == null ? 0 : g1.conditions().size();
+            int c2 = g2.conditions() == null ? 0 : g2.conditions().size();
+            return Integer.compare(c2, c1);
+        });
+        Map<ResourceLocation, TraumaGroup> orderedMap = new java.util.LinkedHashMap<>();
+        for (TraumaGroup group : sortedList) {
+            orderedMap.put(group.id(), group);
+        }
         
-        groups = Collections.unmodifiableMap(newGroups);
+        groups = Collections.unmodifiableMap(orderedMap);
+        dataVersion++;
         LOGGER.info("Loaded {} trauma groups.", groups.size());
     }
 
@@ -135,6 +144,8 @@ public class TraumaGroupManager extends SimpleJsonResourceReloadListener {
             Integer searchRadius = obj.has("search_radius") ? GsonHelper.getAsInt(obj, "search_radius") : null;
             Integer fleeDistance = obj.has("flee_distance") ? GsonHelper.getAsInt(obj, "flee_distance") : null;
             Double witnessRadius = obj.has("witness_radius") ? GsonHelper.getAsDouble(obj, "witness_radius") : null;
+            Double panicAmplitude = obj.has("panic_amplitude") ? GsonHelper.getAsDouble(obj, "panic_amplitude") : null;
+            Double panicFrequency = obj.has("panic_frequency") ? GsonHelper.getAsDouble(obj, "panic_frequency") : null;
             List<FearGroup.FearSourceDefinition> fearedBlocks = new ArrayList<>();
             List<FearGroup.FearSourceDefinition> fearedItems = new ArrayList<>();
             List<FearGroup.FearedEntityDefinition> fearedEntities = new ArrayList<>();
@@ -145,6 +156,7 @@ public class TraumaGroupManager extends SimpleJsonResourceReloadListener {
             parseRequirements(obj, groupId, i, requirements);
 
             result.add(new TraumaGroup.TraumaStage(i, fleeSpeed, searchRadius, fleeDistance, witnessRadius,
+                    panicAmplitude, panicFrequency,
                     fearedBlocks, fearedItems, fearedEntities, fearedLights, requirements));
         }
         if (limit < array.size()) {
@@ -230,6 +242,8 @@ public class TraumaGroupManager extends SimpleJsonResourceReloadListener {
         boolean activeTemptation = obj.has("is_tempted_by") && GsonHelper.getAsBoolean(obj, "is_tempted_by");
         boolean mutualVision = obj.has("mutual_vision") && GsonHelper.getAsBoolean(obj, "mutual_vision");
         Integer searchRadius = obj.has("search_radius") ? GsonHelper.getAsInt(obj, "search_radius") : null;
+        Double panicAmplitude = obj.has("panic_amplitude") ? GsonHelper.getAsDouble(obj, "panic_amplitude") : null;
+        Double panicFrequency = obj.has("panic_frequency") ? GsonHelper.getAsDouble(obj, "panic_frequency") : null;
 
         Config statesCfg = null;
         if (obj.has("states")) {
@@ -264,7 +278,7 @@ public class TraumaGroupManager extends SimpleJsonResourceReloadListener {
              try { lightLayer = FearGroup.LightLayer.valueOf(layerStr.toUpperCase(Locale.ROOT)); } catch (Exception e) { lightLayer = FearGroup.LightLayer.BLOCK; }
         }
 
-        return new FearGroup.FearSourceDefinition(id, isTag, customName, statesCfg, nbt, fearOverride, passiveTemptation, activeTemptation, mutualVision, searchRadius, lightMode, lightThreshold, lightLayer);
+        return new FearGroup.FearSourceDefinition(id, isTag, customName, statesCfg, nbt, fearOverride, passiveTemptation, activeTemptation, mutualVision, searchRadius, panicAmplitude, panicFrequency, lightMode, lightThreshold, lightLayer);
     }
 
     @Nullable
@@ -306,8 +320,10 @@ public class TraumaGroupManager extends SimpleJsonResourceReloadListener {
         }
         
         Integer searchRadius = obj.has("search_radius") ? GsonHelper.getAsInt(obj, "search_radius") : null;
+        Double panicAmplitude = obj.has("panic_amplitude") ? GsonHelper.getAsDouble(obj, "panic_amplitude") : null;
+        Double panicFrequency = obj.has("panic_frequency") ? GsonHelper.getAsDouble(obj, "panic_frequency") : null;
 
-        FearGroup.FearSourceDefinition src = new FearGroup.FearSourceDefinition(id, isTag, customName, null, nbt, false, false, false, false, searchRadius, null, 0, FearGroup.LightLayer.BLOCK);
+        FearGroup.FearSourceDefinition src = new FearGroup.FearSourceDefinition(id, isTag, customName, null, nbt, false, false, false, false, searchRadius, panicAmplitude, panicFrequency, null, 0, FearGroup.LightLayer.BLOCK);
         return new FearGroup.FearedEntityDefinition(src, fearOverride, mode);
     }
 
@@ -462,15 +478,26 @@ public class TraumaGroupManager extends SimpleJsonResourceReloadListener {
 
     public static List<TraumaGroup> getOrRefreshGroups(Mob mob, ITraumaData data) {
         int currentDataVersion = getDataVersion();
-        if (data.getCachedDataVersion() != currentDataVersion || data.getCachedGroups() == null) {
-            LOGGER.debug("Refresing groups for mob {}. CachedVer: {}, CurrentVer: {}", mob.getUUID(), data.getCachedDataVersion(), currentDataVersion);
-            List<TraumaGroup> freshGroups = com.example.firefearmod.integration.QuantifiedIntegration.profile("ResolveTraumaGroups", () -> getGroupsForMob(mob));
+        
+        java.util.UUID currentOwner = null;
+        if (mob instanceof net.minecraft.world.entity.TamableAnimal tamable) {
+            currentOwner = tamable.getOwnerUUID();
+        } else if (mob instanceof net.minecraft.world.entity.OwnableEntity ownable) {
+            currentOwner = ownable.getOwnerUUID();
+        }
+
+        if (data.getCachedDataVersion() != currentDataVersion || data.getCachedGroups() == null || !java.util.Objects.equals(currentOwner, data.getLastOwnerUUID())) {
+            data.setLastOwnerUUID(currentOwner);
+            List<TraumaGroup> freshGroups = getGroupsForMob(mob);
             
+            if (data.getCache() != null) {
+                data.getCache().clear();
+            }
+
             List<ResourceLocation> ids = new ArrayList<>();
             for (TraumaGroup g : freshGroups) ids.add(g.id());
             data.setCachedGroups(ids);
             data.setCachedDataVersion(currentDataVersion);
-            LOGGER.debug("Refreshed groups for mob {}. Found {} groups.", mob.getUUID(), freshGroups.size());
             return freshGroups;
         }
 

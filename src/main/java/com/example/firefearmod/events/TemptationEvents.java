@@ -16,7 +16,7 @@ public class TemptationEvents {
 
     @SubscribeEvent
     public static void onTargetChange(LivingChangeTargetEvent event) {
-        if (!(event.getEntity() instanceof Mob mob)) {
+        if (!(event.getEntity() instanceof Mob mob) || mob.level().isClientSide) {
             return;
         }
 
@@ -45,7 +45,7 @@ public class TemptationEvents {
 
     @SubscribeEvent
     public static void onLivingTick(net.minecraftforge.event.entity.living.LivingEvent.LivingTickEvent event) {
-        if (!(event.getEntity() instanceof Mob mob)) {
+        if (!(event.getEntity() instanceof Mob mob) || mob.level().isClientSide) {
             return;
         }
         LivingEntity target = mob.getTarget();

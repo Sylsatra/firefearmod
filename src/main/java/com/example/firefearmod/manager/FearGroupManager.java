@@ -23,7 +23,6 @@ public class FearGroupManager {
     private static volatile Map<String, LightFear> lightFears = Collections.emptyMap();
 
     public static void reload() {
-        LOGGER.info("Loading Fear Groups from config...");
         List<FearGroup> newGroups = new ArrayList<>();
         Map<String, LightFear> newLightFears = new HashMap<>();
         
@@ -44,7 +43,7 @@ public class FearGroupManager {
         fearGroups = Collections.unmodifiableList(newGroups);
         lightFears = Collections.unmodifiableMap(newLightFears);
         
-        LOGGER.info("Loaded {} Fear Groups.", fearGroups.size());
+        LOGGER.info("Loaded {} fear groups.", fearGroups.size());
     }
 
     public static Optional<FearGroup> getGroupForMob(Mob mob) {

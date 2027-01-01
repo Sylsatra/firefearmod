@@ -1,7 +1,6 @@
 package com.example.firefearmod;
 
 import com.example.firefearmod.ai.FireFearGoal;
-import com.example.firefearmod.ai.LightFearGoal;
 import com.example.firefearmod.config.ConfigHolder;
 import com.example.firefearmod.manager.FearGroup;
 import com.example.firefearmod.manager.FearGroupManager;
@@ -23,19 +22,10 @@ public class FireFearEvents {
     public static void onEntityJoinWorld(EntityJoinLevelEvent event) {
         if (event.getEntity() instanceof Mob mob && !mob.level().isClientSide) {
             if (ConfigHolder.INTERGENERATIONAL_TRAUMA_ENABLED.get()) {
-                List<TraumaGroup> traumaGroups = TraumaGroupManager.getGroupsForMob(mob);
-                if (!traumaGroups.isEmpty()) {
-                    TraumaProfile profile = new TraumaProfile(mob);
-                    if (profile.hasLightFear()) {
-                        mob.goalSelector.addGoal(4, new LightFearGoal(mob, profile));
-                    }
-                    mob.goalSelector.addGoal(0, new FireFearGoal(mob, profile));
-                }
+                TraumaProfile profile = new TraumaProfile(mob);
+                mob.goalSelector.addGoal(0, new FireFearGoal(mob, profile));
             } else {
                 FearGroupManager.getGroupForMob(mob).ifPresent(group -> {
-                    if (group.hasLightFear()) {
-                        mob.goalSelector.addGoal(4, new LightFearGoal(mob, group));
-                    }
                     mob.goalSelector.addGoal(0, new FireFearGoal(mob, group));
                 });
             }

@@ -48,6 +48,10 @@ public record NbtRule(String path, String operator, String value, @Nullable Stri
             String part = parts[i];
             if (currentTag instanceof CompoundTag compound) {
                 if (!compound.contains(part)) {
+                    if (part.equals("Owner") && compound.contains("OwnerUUID")) {
+                        currentTag = compound.get("OwnerUUID");
+                        continue;
+                    }
                     return "exists".equalsIgnoreCase(operator) && "false".equalsIgnoreCase(value); 
                 }
                 currentTag = compound.get(part);

@@ -2,7 +2,6 @@ package com.example.firefearmod.config;
 
 import com.electronwill.nightconfig.core.Config;
 import net.minecraftforge.common.ForgeConfigSpec;
-import net.minecraftforge.fml.config.ModConfig;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,10 +16,7 @@ public class ConfigHolder {
     public static final ForgeConfigSpec.ConfigValue<List<? extends Config>> FEAR_GROUPS;
     public static final ForgeConfigSpec.BooleanValue SKIP_BLOCK_CHECK_IF_FIRE_TICK_OFF;
     public static final ForgeConfigSpec.IntValue SCAN_COOLDOWN_TICKS;
-    public static final ForgeConfigSpec.IntValue PLAYER_CHECK_RADIUS;
-    public static final ForgeConfigSpec.IntValue PLAYER_CHECK_VERTICAL;
     public static final ForgeConfigSpec.IntValue BLOCK_CHECK_PLAYER_RADIUS;
-    public static final ForgeConfigSpec.IntValue LIGHT_CHECK_COOLDOWN_TICKS;
     public static final ForgeConfigSpec.BooleanValue INTERGENERATIONAL_TRAUMA_ENABLED;
     public static final ForgeConfigSpec.IntValue MAX_TRAUMA_STAGES_PER_GROUP;
     public static final ForgeConfigSpec.BooleanValue CHECK_ALL_MOB_HELD_ITEMS;
@@ -31,66 +27,83 @@ public class ConfigHolder {
 
     static {
         CONFIG_SCHEMA_VERSION = BUILDER
-                .comment("Tracks the mod version that last migrated this config. Do not edit manually unless you know what you are doing.")
+                .comment("The mod version that last updated this file. Leave it alone.")
                 .define("config_schema_version", "");
         BUILDER.push("Fear Groups");
         FEAR_GROUPS = BUILDER
-                .comment("""
-                        A list of fear groups. Each group defines a set of mobs and what they fear.
-                        Each group has:
-                         - group_id (string, required): A unique name for the group.
-                         - flee_speed (double, optional, default: 1.2): How fast mobs in this group flee.
-                         - search_radius (int, optional, default: 8): How far mobs in this group search for threats.
-                         - mobs (list, required): A list of mobs in this group. Can specify 'id' and 'nbt'.
-                         - feared_blocks (list, required): Blocks this group fears. Can specify 'id', 'states', 'nbt' (for block entities), and 'fear_override' (boolean).
-                         - feared_items (list, required): Items this group fears. Can specify 'id', 'nbt', and 'fear_override' (boolean).
-                         - feared_entities (list, optional): Entities this group fears. Supports 'id', 'nbt', 'custom_name', and 'fear_override' (boolean, default: false) to override hostility when visible.
-                         - light_fear (object, optional): Per-group light level avoidance config. When omitted or disabled, light fear is off.
-                           Fields:
-                             - enabled (boolean, default: false)
-                             - mode (string, default: "ABOVE"): "ABOVE" to avoid bright areas where brightness >= threshold, or "BELOW" to avoid where brightness <= threshold
-                             - threshold (int, default: 11): Light threshold in [0, 15]
-                             - layer (string, default: "COMBINED"): "COMBINED" brightness (works indoors/outdoors), or "BLOCK"/"SKY"
-                             - hysteresis (int, optional, default: 1): Margin to prevent jitter when entering/leaving boundary
-                        """)
-                .defineList("fear_groups", new ArrayList<>(), obj -> obj instanceof Config);
+                .comment(
+                    "Which mobs are afraid of what. Each group has:",
+                    " group_id: any name, different for each group (required)",
+                    " mobs: the mobs in the group, by id. Add nbt or custom_name to pick only some of them (required)",
+                    " blacklist: mobs to leave out, written like mobs",
+                    " feared_blocks: blocks they run from, by id or #tag. Add states or nbt to be more exact (required, may be empty)",
+                    " feared_items: items they run from when someone holds them, by id or #tag (required, may be empty)",
+                    " feared_entities: mobs or players they run from, by id or #tag",
+                    " flee_speed: how fast they run, 1.0 is their normal speed (1.2 if left out)",
+                    " search_radius: how many blocks away they notice danger (8 if left out)",
+                    " flee_distance: how many blocks they try to get away (same as search_radius if left out)",
+                    " panic_amplitude: how many blocks they swerve from side to side while running (0 = straight)",
+                    " panic_frequency: how quickly they swerve (0.1 if left out)",
+                    " light_fear: makes them avoid bright or dark places, see below",
+                    "Each feared block, item or entity can also have:",
+                    " fear_override: true = they run even while attacking (false if left out)",
+                    " temptation: true = it keeps them calm instead of scaring them (false if left out)",
+                    " search_radius, panic_amplitude, panic_frequency: like above, for this one thing",
+                    " visibility_mode (entities only): LOOK_BASED = they must be facing it, ALWAYS = they notice it behind them too",
+                    "light_fear has:",
+                    " enabled: true or false (false if left out)",
+                    " mode: ABOVE = afraid of bright places, BELOW = afraid of dark places",
+                    " threshold: the light level where it starts, 0 to 15 (11 if left out)",
+                    " layer: BLOCK = torches and other blocks, SKY = daylight, COMBINED = whichever is brighter",
+                    " hysteresis: extra light levels before they feel safe, stops them running back and forth (1 if left out)")
+                .defineList("fear_groups", ConfigHolder::defaultGroups, obj -> obj instanceof Config);
         BUILDER.pop();
         BUILDER.push("Optimizations");
-        SKIP_BLOCK_CHECK_IF_FIRE_TICK_OFF = BUILDER.define("skipBlockCheckIfFireTickOff", true);
-        SCAN_COOLDOWN_TICKS = BUILDER.defineInRange("scanCooldownTicks", 15, 1, 200);
-        PLAYER_CHECK_RADIUS = BUILDER.defineInRange("playerCheckRadius", 8, 1, 64);
-        PLAYER_CHECK_VERTICAL = BUILDER.defineInRange("playerCheckVertical", 4, 1, 64);
-        BLOCK_CHECK_PLAYER_RADIUS = BUILDER.defineInRange("blockCheckPlayerRadius", 16, 1, 64);
-        LIGHT_CHECK_COOLDOWN_TICKS = BUILDER.defineInRange("lightCheckCooldownTicks", 20, 1, 200);
+        SKIP_BLOCK_CHECK_IF_FIRE_TICK_OFF = BUILDER
+            .comment("Mobs ignore feared blocks while the game rule doFireTick is off.")
+            .define("skipBlockCheckIfFireTickOff", true);
+        SCAN_COOLDOWN_TICKS = BUILDER
+            .comment(
+                "How often a mob looks for danger, in ticks (20 ticks = 1 second).",
+                "Higher is easier on the server, but mobs react later.")
+            .defineInRange("scanCooldownTicks", 15, 1, 200);
+        BLOCK_CHECK_PLAYER_RADIUS = BUILDER
+            .comment("Mobs only look for feared blocks while a player is within this many blocks. Lower is easier on the server.")
+            .defineInRange("blockCheckPlayerRadius", 16, 1, 64);
         CHECK_ALL_MOB_HELD_ITEMS = BUILDER
-                .comment("If true, check held items of ALL mobs (expensive). If false, only check Players' held items.")
+                .comment("true = mobs also fear items held by other mobs, not only by players. Slower with many mobs around.")
                 .define("checkAllMobHeldItems", false);
         MOB_HELD_ITEM_CHECK_RADIUS = BUILDER
-                .comment("Only check held items of mobs within this radius of any player (performance optimization).")
+                .comment("With checkAllMobHeldItems on: only look at mobs within this many blocks of a player.")
                 .defineInRange("mobHeldItemCheckRadius", 32, 8, 128);
         CACHE_TTL_TICKS = BUILDER
-                .comment("How often to clear the per-mob fear/temptation cache (in ticks). Lower = more responsive, higher = better performance.")
+                .comment(
+                    "How long a mob remembers what scares or calms it before checking again, in ticks (20 ticks = 1 second).",
+                    "Lower reacts faster, higher is easier on the server.")
                 .defineInRange("cacheTTLTicks", 20, 5, 100);
         BUILDER.pop();
         BUILDER.push("IntergenerationalTrauma");
-        INTERGENERATIONAL_TRAUMA_ENABLED = BUILDER.define("intergenerationalTraumaEnabled", false);
-        MAX_TRAUMA_STAGES_PER_GROUP = BUILDER.defineInRange("maxTraumaStagesPerGroup", 3, 1, 32);
+        INTERGENERATIONAL_TRAUMA_ENABLED = BUILDER
+            .comment(
+                "Mobs learn fears when they get hurt and pass them on to their young.",
+                "Uses the trauma groups from datapacks instead of the fear groups above.")
+            .define("intergenerationalTraumaEnabled", false);
+        MAX_TRAUMA_STAGES_PER_GROUP = BUILDER
+            .comment("How strong a learned fear can get. Each trauma group has its own stages, this is the highest one mobs can reach.")
+            .defineInRange("maxTraumaStagesPerGroup", 3, 1, 32);
         BUILDER.pop();
         SPEC = BUILDER.build();
     }
 
-    public static void setDefaults() {
-        if (FEAR_GROUPS.get().isEmpty()) {
-            List<Config> defaultGroups = new ArrayList<>();
-            defaultGroups.add(createDefaultUndeadGroup());
-            defaultGroups.add(createDefaultArthropodGroup());
-            defaultGroups.add(createDefaultTeachingGroup());
-            defaultGroups.add(createDefaultVillagerLowLightGroup());
-            defaultGroups.add(createDefaultPassiveGroup());
-            defaultGroups.add(createDefaultSporeGroup());
-            FEAR_GROUPS.set(defaultGroups);
-            FEAR_GROUPS.save();
-        }
+    private static List<Config> defaultGroups() {
+        List<Config> groups = new ArrayList<>();
+        groups.add(createDefaultUndeadGroup());
+        groups.add(createDefaultArthropodGroup());
+        groups.add(createDefaultTeachingGroup());
+        groups.add(createDefaultVillagerLowLightGroup());
+        groups.add(createDefaultPassiveGroup());
+        groups.add(createDefaultSporeGroup());
+        return groups;
     }
 
     private static Config createDefaultUndeadGroup() {
@@ -445,32 +458,21 @@ public class ConfigHolder {
         targetSchemaVersion = Objects.requireNonNullElse(version, "");
     }
 
-    public static void onConfigReload(ModConfig config) {
-        if (config.getSpec() != SPEC) {
-            return;
+    /**
+     * Fills an empty list of groups and brings the file up to this version. Must not run while the config loads: the file
+     * watcher then reads the same config on its own thread. Each set() also writes the file.
+     */
+    public static void update() {
+        if (FEAR_GROUPS.get().isEmpty()) {
+            FEAR_GROUPS.set(defaultGroups());
         }
-        setDefaults();
-        migrateIfNeeded();
-    }
-
-    private static void migrateIfNeeded() {
-        String desiredVersion = targetSchemaVersion == null ? "" : targetSchemaVersion;
-        String storedVersion = CONFIG_SCHEMA_VERSION.get();
-        if (Objects.equals(storedVersion, desiredVersion)) {
-            return;
-        }
-
-        boolean updatedTeachingGroup = updateTeachingExampleGroup();
-
-        CONFIG_SCHEMA_VERSION.set(desiredVersion);
-        CONFIG_SCHEMA_VERSION.save();
-        if (updatedTeachingGroup) {
-            FEAR_GROUPS.save();
+        if (!Objects.equals(CONFIG_SCHEMA_VERSION.get(), targetSchemaVersion)) {
+            updateTeachingExampleGroup();
+            CONFIG_SCHEMA_VERSION.set(targetSchemaVersion);
         }
     }
 
-    private static boolean updateTeachingExampleGroup() {
-        boolean changed = false;
+    private static void updateTeachingExampleGroup() {
         List<? extends Config> groups = FEAR_GROUPS.get();
         for (Config group : groups) {
             String id = Objects.toString(group.get("group_id"), "");
@@ -483,9 +485,7 @@ public class ConfigHolder {
                     createFearedEntityDef("#minecraft:skeletons"),
                     createProfessorFearEntity()
             ));
-            changed = true;
             break;
         }
-        return changed;
     }
 }

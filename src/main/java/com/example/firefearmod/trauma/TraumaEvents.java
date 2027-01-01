@@ -66,7 +66,7 @@ public class TraumaEvents {
             return;
         }
         Mob child = event.getChild();
-        if (child.level().isClientSide) {
+        if (child == null || child.level().isClientSide) {
             return;
         }
         Entity parentAEntity = event.getParentA();

@@ -1,5 +1,7 @@
 package com.example.firefearmod.breeding;
 
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.MobSpawnType;
 import com.example.firefearmod.config.ConfigHolder;
 import com.example.firefearmod.trauma.ITraumaData;
 import com.example.firefearmod.trauma.TraumaCapability;
@@ -36,7 +38,6 @@ public class ForcedBreedingEvents {
             return;
         }
 
-        // Rules are selected based only on mob type; player's held item is ignored
         List<ForcedBreedingRule> rules = ForcedBreedingManager.getRulesFor(mob, ItemStack.EMPTY);
         if (rules.isEmpty()) {
             return;
@@ -53,18 +54,22 @@ public class ForcedBreedingEvents {
             String key = FORCED_PREFIX + rule.id();
             int cd = breeding.getInt(key);
             if (cd > 0) {
+                breeding.putInt(key, cd - 1);
+                continue;
+            }
+            if (mob.isBaby()) {
                 continue;
             }
 
             double radius = rule.partnerRadius();
             AABB box = mob.getBoundingBox().inflate(radius, radius * 0.5, radius);
-            List<Mob> candidates = level.getEntitiesOfClass(Mob.class, box, m -> m != mob && m.getType() == mob.getType());
+            List<Mob> candidates = level.getEntitiesOfClass(Mob.class, box, m -> m != mob && m.getType() == mob.getType() && !m.isBaby());
             if (candidates.isEmpty()) {
                 continue;
             }
             Mob partner = candidates.get(0);
 
-            // Enforce requiredHeldItem condition if present: at least one parent must be holding it
+            // At least one parent must hold the required item.
             ResourceLocation requiredHeld = rule.requiredHeldItem();
             if (requiredHeld != null) {
                 boolean ok = false;
@@ -81,7 +86,6 @@ public class ForcedBreedingEvents {
                 }
             }
 
-            // Check partner cooldown
             CompoundTag partnerRoot = partner.getPersistentData();
             CompoundTag partnerBreeding = partnerRoot.getCompound(BREEDING_TAG);
             String partnerKey = FORCED_PREFIX + rule.id();
@@ -89,7 +93,6 @@ public class ForcedBreedingEvents {
                 continue;
             }
 
-            // Check nearby children
             ResourceLocation childId = rule.child();
             EntityType<?> childType = ForgeRegistries.ENTITY_TYPES.getValue(childId);
             if (childType == null) {
@@ -101,12 +104,13 @@ public class ForcedBreedingEvents {
                 continue;
             }
 
-            // Spawn child as baby when possible
             EntityType<?> type = childType;
             if (!(type.create(level) instanceof Mob child)) {
                 continue;
             }
             if (child instanceof AgeableMob ageableChild) {
+                // Sets species data such as the strength of a llama, which vanilla breeding needs later.
+                ageableChild.finalizeSpawn((ServerLevel) level, level.getCurrentDifficultyAt(mob.blockPosition()), MobSpawnType.BREEDING, null, null);
                 ageableChild.setBaby(true);
             } else if (child instanceof Zombie zombieChild) {
                 zombieChild.setBaby(true);
@@ -117,7 +121,6 @@ public class ForcedBreedingEvents {
             child.moveTo(x, y, z, 0.0f, 0.0f);
             level.addFreshEntity(child);
 
-            // Trauma inheritance
             ITraumaData childData = TraumaCapability.get(child).orElse(null);
             ITraumaData dataA = TraumaCapability.get(mob).orElse(null);
             ITraumaData dataB = TraumaCapability.get(partner).orElse(null);
@@ -135,7 +138,6 @@ public class ForcedBreedingEvents {
                 childData.clampStages(maxStagesGlobal);
             }
 
-            // Apply cooldowns
             breeding.putInt(key, rule.cooldownTicks());
             partnerBreeding.putInt(partnerKey, rule.cooldownTicks());
             if (!partnerRoot.contains(BREEDING_TAG, Tag.TAG_COMPOUND)) {

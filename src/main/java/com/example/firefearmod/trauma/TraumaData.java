@@ -16,6 +16,7 @@ public class TraumaData implements ITraumaData {
     
     private int cachedDataVersion = -1;
     private java.util.List<ResourceLocation> cachedGroups = null;
+    private java.util.UUID lastOwnerUUID = null;
 
     @Override
     public void tick() {
@@ -84,6 +85,16 @@ public class TraumaData implements ITraumaData {
     @Override
     public void setCachedGroups(java.util.List<ResourceLocation> groups) {
         this.cachedGroups = groups;
+    }
+
+    @Override
+    public java.util.UUID getLastOwnerUUID() {
+        return lastOwnerUUID;
+    }
+
+    @Override
+    public void setLastOwnerUUID(java.util.UUID uuid) {
+        this.lastOwnerUUID = uuid;
     }
 
     public CompoundTag serializeNBT() {

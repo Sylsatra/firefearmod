@@ -33,71 +33,67 @@ public class TraumaProfile implements IFearProfile {
     @Override
     public double fleeSpeed() {
         ITraumaData data = TraumaCapability.get(mob).orElse(null);
-        double result = DEFAULT_FLEE_SPEED;
-        boolean found = false;
         for (TraumaGroup group : getGroups()) {
-            if (!areConditionsMet(group)) {
-                continue;
-            }
+            if (!areConditionsMet(group)) continue;
             int stageIndex = getActiveStageIndex(group, data);
-            if (stageIndex < 0) {
-                continue;
-            }
+            if (stageIndex < 0) continue;
             Double v = resolveFleeSpeed(group, stageIndex);
-            if (v != null) {
-                if (!found || v > result) {
-                    result = v;
-                    found = true;
-                }
-            }
+            if (v != null) return v;
         }
-        return result;
+        return DEFAULT_FLEE_SPEED;
     }
 
     @Override
     public int searchRadius() {
         ITraumaData data = TraumaCapability.get(mob).orElse(null);
-        int result = DEFAULT_SEARCH_RADIUS;
-        boolean found = false;
         for (TraumaGroup group : getGroups()) {
-            if (!areConditionsMet(group)) {
-                continue;
-            }
+            if (!areConditionsMet(group)) continue;
             int stageIndex = getActiveStageIndex(group, data);
-            if (stageIndex < 0) {
-                continue;
-            }
+            if (stageIndex < 0) continue;
             Integer v = resolveSearchRadius(group, stageIndex);
-            if (v != null) {
-                if (!found || v > result) {
-                    result = v;
-                    found = true;
-                }
-            }
+            if (v != null) return v;
         }
-        return result;
+        return DEFAULT_SEARCH_RADIUS;
     }
 
     @Override
     public int fleeDistance() {
         ITraumaData data = TraumaCapability.get(mob).orElse(null);
-        int result = searchRadius(); 
-        boolean found = false;
-        
         for (TraumaGroup group : getGroups()) {
             if (!areConditionsMet(group)) continue;
             int stageIndex = getActiveStageIndex(group, data);
             if (stageIndex < 0) continue;
             
             Integer v = resolveFleeDistance(group, stageIndex);
-            if (v != null) {
-                if (!found || v > result) {
-                    result = v;
-                    found = true;
-                }
-            }
+            if (v != null) return v;
         }
-        return result;
+        return searchRadius();
+    }
+
+    @Override
+    public double getPanicAmplitude() {
+        ITraumaData data = TraumaCapability.get(mob).orElse(null);
+        for (TraumaGroup group : getGroups()) {
+            if (!areConditionsMet(group)) continue;
+            int stageIndex = getActiveStageIndex(group, data);
+            if (stageIndex < 0) continue;
+            Double v = resolvePanicAmplitude(group, stageIndex);
+            if (v != null) return v;
+        }
+        return DEFAULT_PANIC_AMPLITUDE;
+    }
+
+    @Override
+    public double getPanicFrequency() {
+        ITraumaData data = TraumaCapability.get(mob).orElse(null);
+        for (TraumaGroup group : getGroups()) {
+            if (!areConditionsMet(group)) continue;
+            int stageIndex = getActiveStageIndex(group, data);
+            if (stageIndex < 0) continue;
+            Double v = resolvePanicFrequency(group, stageIndex);
+            if (v != null) return v;
+        }
+        return DEFAULT_PANIC_FREQUENCY;
     }
 
     @Nullable
@@ -340,6 +336,29 @@ public class TraumaProfile implements IFearProfile {
     }
 
     @Override
+    public boolean isTemptedByLight(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) {
+        ITraumaData data = TraumaCapability.get(mob).orElse(null);
+        int blockLight = level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos);
+        int skyLight = level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos) - level.getSkyDarken();
+        if (skyLight < 0) skyLight = 0;
+
+        for (TraumaGroup group : getGroups()) {
+            if (!areConditionsMet(group)) continue;
+            int stageIndex = getActiveStageIndex(group, data);
+            if (stageIndex < 0) continue;
+            for (int i = 0; i <= stageIndex; i++) {
+                TraumaGroup.TraumaStage stage = group.stages().get(i);
+                for (FearGroup.FearSourceDefinition def : stage.fearedLights()) {
+                    if (def.matchesLight(blockLight, skyLight) && def.temptation()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    @Override
     public boolean isTemptedBy(BlockState blockState, BlockEntity blockEntity) {
         if (com.example.firefearmod.integration.LureIntegration.isLuredByBlock(mob, blockState, blockEntity)) {
            return true;
@@ -564,44 +583,55 @@ public class TraumaProfile implements IFearProfile {
         return null;
     }
 
+    @Nullable
+    private static Double resolvePanicAmplitude(TraumaGroup group, int stageIndex) {
+        List<TraumaGroup.TraumaStage> stages = group.stages();
+        for (int i = stageIndex; i >= 0; i--) {
+            Double v = stages.get(i).panicAmplitude();
+            if (v != null) return v;
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Double resolvePanicFrequency(TraumaGroup group, int stageIndex) {
+        List<TraumaGroup.TraumaStage> stages = group.stages();
+        for (int i = stageIndex; i >= 0; i--) {
+            Double v = stages.get(i).panicFrequency();
+            if (v != null) return v;
+        }
+        return null;
+    }
+
     @Override
     public double getFleeSpeedFor(Entity entity) {
          ITraumaData data = TraumaCapability.get(mob).orElse(null);
          ResourceLocation entityId = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
-         double result = -1.0;
          
          for (TraumaGroup group : getGroups()) {
              if (!areConditionsMet(group)) continue;
              int stageIndex = getActiveStageIndex(group, data);
              if (stageIndex < 0) continue;
              
-             Double speed = null;
              if (entityId != null) {
                  for (int i = 0; i <= stageIndex; i++) {
                      TraumaGroup.TraumaStage stage = group.stages().get(i);
                      for (FearGroup.FearedEntityDefinition def : stage.fearedEntities()) {
                          if (def.matches(entityId, entity)) {
-                             speed = resolveFleeSpeed(group, i);
-                             break;
+                             Double speed = resolveFleeSpeed(group, i);
+                             if (speed != null) return speed;
                          }
                      }
-                     if (speed == null) {
-                         for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
-                             if (def.matchesEntity(entityId, entity)) {
-                                 speed = resolveFleeSpeed(group, i);
-                                 break;
-                             }
+                     for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
+                         if (def.matchesEntity(entityId, entity)) {
+                             Double speed = resolveFleeSpeed(group, i);
+                             if (speed != null) return speed;
                          }
                      }
-                     if (speed != null) break;
                  }
              }
-             
-             if (speed != null && (result < 0 || speed > result)) {
-                 result = speed;
-             }
          }
-         return result < 0 ? fleeSpeed() : result;
+         return fleeSpeed();
     }
 
     @Override
@@ -609,29 +639,23 @@ public class TraumaProfile implements IFearProfile {
          ITraumaData data = TraumaCapability.get(mob).orElse(null);
          ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(state.getBlock());
          if (blockId == null) return fleeSpeed();
-         double result = -1.0;
  
          for (TraumaGroup group : getGroups()) {
              if (!areConditionsMet(group)) continue;
              int stageIndex = getActiveStageIndex(group, data);
              if (stageIndex < 0) continue;
  
-             Double speed = null;
              for (int i = 0; i <= stageIndex; i++) {
                  TraumaGroup.TraumaStage stage = group.stages().get(i);
                  for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
                       if (def.matches(blockId, state, null, null)) {
-                          speed = resolveFleeSpeed(group, i);
-                          break;
+                          Double speed = resolveFleeSpeed(group, i);
+                          if (speed != null) return speed;
                       }
                  }
-                 if (speed != null) break;
-             }
-              if (speed != null && (result < 0 || speed > result)) {
-                 result = speed;
              }
          }
-         return result < 0 ? fleeSpeed() : result;
+         return fleeSpeed();
     }
 
     @Override
@@ -640,69 +664,54 @@ public class TraumaProfile implements IFearProfile {
           if (stack.isEmpty()) return fleeSpeed();
           ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
           if (itemId == null) return fleeSpeed();
-          double result = -1.0;
  
          for (TraumaGroup group : getGroups()) {
              if (!areConditionsMet(group)) continue;
              int stageIndex = getActiveStageIndex(group, data);
              if (stageIndex < 0) continue;
  
-             Double speed = null;
              for (int i = 0; i <= stageIndex; i++) {
                  TraumaGroup.TraumaStage stage = group.stages().get(i);
                  for (FearGroup.FearSourceDefinition def : stage.fearedItems()) {
                       if (def.matches(itemId, null, null, stack)) {
-                          speed = resolveFleeSpeed(group, i);
-                          break;
+                          Double speed = resolveFleeSpeed(group, i);
+                          if (speed != null) return speed;
                       }
                  }
-                 if (speed != null) break;
-             }
-              if (speed != null && (result < 0 || speed > result)) {
-                 result = speed;
              }
          }
-        return result < 0 ? fleeSpeed() : result;
+        return fleeSpeed();
     }
 
     @Override
     public int getFleeDistanceFor(Entity entity) {
          ITraumaData data = TraumaCapability.get(mob).orElse(null);
          ResourceLocation entityId = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
-         int result = -1;
          
          for (TraumaGroup group : getGroups()) {
              if (!areConditionsMet(group)) continue;
              int stageIndex = getActiveStageIndex(group, data);
              if (stageIndex < 0) continue;
              
-             Integer distance = null;
              if (entityId != null) {
                  for (int i = 0; i <= stageIndex; i++) {
                      TraumaGroup.TraumaStage stage = group.stages().get(i);
                      for (FearGroup.FearedEntityDefinition def : stage.fearedEntities()) {
                          if (def.matches(entityId, entity)) {
-                             distance = resolveFleeDistance(group, i);
-                             break;
+                             Integer distance = resolveFleeDistance(group, i);
+                             if (distance != null) return distance;
                          }
                      }
-                     if (distance == null) {
-                         for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
-                             if (def.matchesEntity(entityId, entity)) {
-                                 distance = resolveFleeDistance(group, i);
-                                 break;
-                             }
+                     for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
+                         if (def.matchesEntity(entityId, entity)) {
+                             Integer distance = resolveFleeDistance(group, i);
+                             if (distance != null) return distance;
                          }
                      }
-                     if (distance != null) break;
                  }
              }
-             
-             if (distance != null && (result < 0 || distance > result)) {
-                 result = distance;
-             }
          }
-         return result < 0 ? fleeDistance() : result;
+         return fleeDistance();
     }
 
     @Override
@@ -710,29 +719,23 @@ public class TraumaProfile implements IFearProfile {
          ITraumaData data = TraumaCapability.get(mob).orElse(null);
          ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(state.getBlock());
          if (blockId == null) return fleeDistance();
-         int result = -1;
  
          for (TraumaGroup group : getGroups()) {
              if (!areConditionsMet(group)) continue;
              int stageIndex = getActiveStageIndex(group, data);
              if (stageIndex < 0) continue;
  
-             Integer distance = null;
              for (int i = 0; i <= stageIndex; i++) {
                  TraumaGroup.TraumaStage stage = group.stages().get(i);
                  for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
                       if (def.matches(blockId, state, null, null)) {
-                          distance = resolveFleeDistance(group, i);
-                          break;
+                          Integer distance = resolveFleeDistance(group, i);
+                          if (distance != null) return distance;
                       }
                  }
-                 if (distance != null) break;
-             }
-              if (distance != null && (result < 0 || distance > result)) {
-                 result = distance;
              }
          }
-         return result < 0 ? fleeDistance() : result;
+         return fleeDistance();
     }
 
     @Override
@@ -741,71 +744,58 @@ public class TraumaProfile implements IFearProfile {
           if (stack.isEmpty()) return fleeDistance();
           ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
           if (itemId == null) return fleeDistance();
-          int result = -1;
  
          for (TraumaGroup group : getGroups()) {
              if (!areConditionsMet(group)) continue;
              int stageIndex = getActiveStageIndex(group, data);
              if (stageIndex < 0) continue;
  
-             Integer distance = null;
              for (int i = 0; i <= stageIndex; i++) {
                  TraumaGroup.TraumaStage stage = group.stages().get(i);
                  for (FearGroup.FearSourceDefinition def : stage.fearedItems()) {
                       if (def.matches(itemId, null, null, stack)) {
-                          distance = resolveFleeDistance(group, i);
-                          break;
+                          Integer distance = resolveFleeDistance(group, i);
+                          if (distance != null) return distance;
                       }
                  }
-                 if (distance != null) break;
-             }
-              if (distance != null && (result < 0 || distance > result)) {
-                 result = distance;
              }
          }
-        return result < 0 ? fleeDistance() : result;
+        return fleeDistance();
     }
 
     @Override
     public int getAllowedSearchRadiusFor(Entity entity) {
          ITraumaData data = TraumaCapability.get(mob).orElse(null);
          ResourceLocation entityId = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
-         int result = -1;
          
          for (TraumaGroup group : getGroups()) {
              if (!areConditionsMet(group)) continue;
              int stageIndex = getActiveStageIndex(group, data);
              if (stageIndex < 0) continue;
              
-             Integer radius = null;
              if (entityId != null) {
                  for (int i = 0; i <= stageIndex; i++) {
                      TraumaGroup.TraumaStage stage = group.stages().get(i);
                      for (FearGroup.FearedEntityDefinition def : stage.fearedEntities()) {
                          if (def.matches(entityId, entity)) {
                              Integer custom = def.source().searchRadius();
-                             radius = (custom != null) ? custom : resolveSearchRadius(group, i);
-                             break;
+                             if (custom != null) return custom;
+                             Integer fallback = resolveSearchRadius(group, i);
+                             if (fallback != null) return fallback;
                          }
                      }
-                     if (radius == null) {
-                         for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
-                             if (def.matchesEntity(entityId, entity)) {
-                                 Integer custom = def.searchRadius();
-                                 radius = (custom != null) ? custom : resolveSearchRadius(group, i);
-                                 break;
-                             }
+                     for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
+                         if (def.matchesEntity(entityId, entity)) {
+                             Integer custom = def.searchRadius();
+                             if (custom != null) return custom;
+                             Integer fallback = resolveSearchRadius(group, i);
+                             if (fallback != null) return fallback;
                          }
                      }
-                     if (radius != null) break;
                  }
              }
-             
-             if (radius != null && radius > result) {
-                 result = radius;
-             }
          }
-         return result < 0 ? searchRadius() : result;
+         return searchRadius();
     }
 
     @Override
@@ -813,30 +803,25 @@ public class TraumaProfile implements IFearProfile {
          ITraumaData data = TraumaCapability.get(mob).orElse(null);
          ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(state.getBlock());
          if (blockId == null) return searchRadius();
-         int result = -1;
  
          for (TraumaGroup group : getGroups()) {
              if (!areConditionsMet(group)) continue;
              int stageIndex = getActiveStageIndex(group, data);
              if (stageIndex < 0) continue;
  
-             Integer radius = null;
              for (int i = 0; i <= stageIndex; i++) {
                  TraumaGroup.TraumaStage stage = group.stages().get(i);
                  for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
                       if (def.matches(blockId, state, null, null)) {
                           Integer custom = def.searchRadius();
-                          radius = (custom != null) ? custom : resolveSearchRadius(group, i);
-                          break;
+                          if (custom != null) return custom;
+                          Integer fallback = resolveSearchRadius(group, i);
+                          if (fallback != null) return fallback;
                       }
                  }
-                 if (radius != null) break;
-             }
-              if (radius != null && radius > result) {
-                 result = radius;
              }
          }
-         return result < 0 ? searchRadius() : result;
+         return searchRadius();
     }
 
     @Override
@@ -845,35 +830,195 @@ public class TraumaProfile implements IFearProfile {
           if (stack.isEmpty()) return searchRadius();
           ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
           if (itemId == null) return searchRadius();
-          int result = -1;
   
          for (TraumaGroup group : getGroups()) {
              if (!areConditionsMet(group)) continue;
              int stageIndex = getActiveStageIndex(group, data);
              if (stageIndex < 0) continue;
   
-             Integer radius = null;
              for (int i = 0; i <= stageIndex; i++) {
                  TraumaGroup.TraumaStage stage = group.stages().get(i);
                  for (FearGroup.FearSourceDefinition def : stage.fearedItems()) {
                       if (def.matches(itemId, null, null, stack)) {
                           Integer custom = def.searchRadius();
-                          radius = (custom != null) ? custom : resolveSearchRadius(group, i);
-                          break;
+                          if (custom != null) return custom;
+                          Integer fallback = resolveSearchRadius(group, i);
+                          if (fallback != null) return fallback;
                       }
                  }
-                 if (radius != null) break;
-             }
-              if (radius != null && radius > result) {
-                 result = radius;
              }
          }
-         return result < 0 ? searchRadius() : result;
+         return searchRadius();
     }
+    @Override
+    public double getPanicAmplitudeFor(Entity entity) {
+        ITraumaData data = TraumaCapability.get(mob).orElse(null);
+        ResourceLocation entityId = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
+        for (TraumaGroup group : getGroups()) {
+            if (!areConditionsMet(group)) continue;
+            int stageIndex = getActiveStageIndex(group, data);
+            if (stageIndex < 0) continue;
+            if (entityId != null) {
+                for (int i = 0; i <= stageIndex; i++) {
+                    TraumaGroup.TraumaStage stage = group.stages().get(i);
+                    for (FearGroup.FearedEntityDefinition def : stage.fearedEntities()) {
+                        if (def.matches(entityId, entity)) {
+                            Double val = def.source().panicAmplitude();
+                            if (val != null) return val;
+                            Double fallback = resolvePanicAmplitude(group, i);
+                            if (fallback != null) return fallback;
+                        }
+                    }
+                    for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
+                        if (def.matchesEntity(entityId, entity)) {
+                            Double val = def.panicAmplitude();
+                            if (val != null) return val;
+                            Double fallback = resolvePanicAmplitude(group, i);
+                            if (fallback != null) return fallback;
+                        }
+                    }
+                }
+            }
+        }
+        return getPanicAmplitude();
+    }
+
+    @Override
+    public double getPanicAmplitudeFor(BlockState state) {
+        ITraumaData data = TraumaCapability.get(mob).orElse(null);
+        ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(state.getBlock());
+        if (blockId == null) return getPanicAmplitude();
+        for (TraumaGroup group : getGroups()) {
+            if (!areConditionsMet(group)) continue;
+            int stageIndex = getActiveStageIndex(group, data);
+            if (stageIndex < 0) continue;
+            for (int i = 0; i <= stageIndex; i++) {
+                TraumaGroup.TraumaStage stage = group.stages().get(i);
+                for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
+                    if (def.matches(blockId, state, null, null)) {
+                        Double val = def.panicAmplitude();
+                        if (val != null) return val;
+                        Double fallback = resolvePanicAmplitude(group, i);
+                        if (fallback != null) return fallback;
+                    }
+                }
+            }
+        }
+        return getPanicAmplitude();
+    }
+
+    @Override
+    public double getPanicAmplitudeFor(ItemStack stack) {
+        ITraumaData data = TraumaCapability.get(mob).orElse(null);
+        if (stack.isEmpty()) return getPanicAmplitude();
+        ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        if (itemId == null) return getPanicAmplitude();
+        for (TraumaGroup group : getGroups()) {
+            if (!areConditionsMet(group)) continue;
+            int stageIndex = getActiveStageIndex(group, data);
+            if (stageIndex < 0) continue;
+            for (int i = 0; i <= stageIndex; i++) {
+                TraumaGroup.TraumaStage stage = group.stages().get(i);
+                for (FearGroup.FearSourceDefinition def : stage.fearedItems()) {
+                    if (def.matches(itemId, null, null, stack)) {
+                        Double val = def.panicAmplitude();
+                        if (val != null) return val;
+                        Double fallback = resolvePanicAmplitude(group, i);
+                        if (fallback != null) return fallback;
+                    }
+                }
+            }
+        }
+        return getPanicAmplitude();
+    }
+
+    @Override
+    public double getPanicFrequencyFor(Entity entity) {
+        ITraumaData data = TraumaCapability.get(mob).orElse(null);
+        ResourceLocation entityId = ForgeRegistries.ENTITY_TYPES.getKey(entity.getType());
+        for (TraumaGroup group : getGroups()) {
+            if (!areConditionsMet(group)) continue;
+            int stageIndex = getActiveStageIndex(group, data);
+            if (stageIndex < 0) continue;
+            if (entityId != null) {
+                for (int i = 0; i <= stageIndex; i++) {
+                    TraumaGroup.TraumaStage stage = group.stages().get(i);
+                    for (FearGroup.FearedEntityDefinition def : stage.fearedEntities()) {
+                        if (def.matches(entityId, entity)) {
+                            Double val = def.source().panicFrequency();
+                            if (val != null) return val;
+                            Double fallback = resolvePanicFrequency(group, i);
+                            if (fallback != null) return fallback;
+                        }
+                    }
+                    for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
+                        if (def.matchesEntity(entityId, entity)) {
+                            Double val = def.panicFrequency();
+                            if (val != null) return val;
+                            Double fallback = resolvePanicFrequency(group, i);
+                            if (fallback != null) return fallback;
+                        }
+                    }
+                }
+            }
+        }
+        return getPanicFrequency();
+    }
+
+    @Override
+    public double getPanicFrequencyFor(BlockState state) {
+        ITraumaData data = TraumaCapability.get(mob).orElse(null);
+        ResourceLocation blockId = ForgeRegistries.BLOCKS.getKey(state.getBlock());
+        if (blockId == null) return getPanicFrequency();
+        for (TraumaGroup group : getGroups()) {
+            if (!areConditionsMet(group)) continue;
+            int stageIndex = getActiveStageIndex(group, data);
+            if (stageIndex < 0) continue;
+            for (int i = 0; i <= stageIndex; i++) {
+                TraumaGroup.TraumaStage stage = group.stages().get(i);
+                for (FearGroup.FearSourceDefinition def : stage.fearedBlocks()) {
+                    if (def.matches(blockId, state, null, null)) {
+                        Double val = def.panicFrequency();
+                        if (val != null) return val;
+                        Double fallback = resolvePanicFrequency(group, i);
+                        if (fallback != null) return fallback;
+                    }
+                }
+            }
+        }
+        return getPanicFrequency();
+    }
+
+    @Override
+    public double getPanicFrequencyFor(ItemStack stack) {
+        ITraumaData data = TraumaCapability.get(mob).orElse(null);
+        if (stack.isEmpty()) return getPanicFrequency();
+        ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        if (itemId == null) return getPanicFrequency();
+        for (TraumaGroup group : getGroups()) {
+            if (!areConditionsMet(group)) continue;
+            int stageIndex = getActiveStageIndex(group, data);
+            if (stageIndex < 0) continue;
+            for (int i = 0; i <= stageIndex; i++) {
+                TraumaGroup.TraumaStage stage = group.stages().get(i);
+                for (FearGroup.FearSourceDefinition def : stage.fearedItems()) {
+                    if (def.matches(itemId, null, null, stack)) {
+                        Double val = def.panicFrequency();
+                        if (val != null) return val;
+                        Double fallback = resolvePanicFrequency(group, i);
+                        if (fallback != null) return fallback;
+                    }
+                }
+            }
+        }
+        return getPanicFrequency();
+    }
+
     @Override
     public boolean hasLightFear() {
         ITraumaData data = TraumaCapability.get(mob).orElse(null);
         for (TraumaGroup group : getGroups()) {
+            if (!areConditionsMet(group)) continue;
             int stageIndex = getActiveStageIndex(group, data);
             if (stageIndex < 0) continue;
             for (int i = 0; i <= stageIndex; i++) {

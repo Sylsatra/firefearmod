@@ -12,12 +12,20 @@ public interface IFearProfile {
         LOOK_BASED,
         ALWAYS
     }
+    
+    double DEFAULT_PANIC_AMPLITUDE = 0.0;
+    double DEFAULT_PANIC_FREQUENCY = 0.1;
+
 
     double fleeSpeed();
 
     int searchRadius();
 
     default int fleeDistance() { return searchRadius(); }
+
+    default double getPanicAmplitude() { return DEFAULT_PANIC_AMPLITUDE; }
+    default double getPanicFrequency() { return DEFAULT_PANIC_FREQUENCY; }
+
 
     @Nullable
     FearGroup.FearSourceDefinition findFearedBlock(BlockState blockState, @Nullable BlockEntity blockEntity);
@@ -54,12 +62,22 @@ public interface IFearProfile {
     default int getAllowedSearchRadiusFor(BlockState state) { return searchRadius(); }
     default int getAllowedSearchRadiusFor(ItemStack stack) { return searchRadius(); }
 
+    default double getPanicAmplitudeFor(Entity entity) { return getPanicAmplitude(); }
+    default double getPanicAmplitudeFor(BlockState state) { return getPanicAmplitude(); }
+    default double getPanicAmplitudeFor(ItemStack stack) { return getPanicAmplitude(); }
+
+    default double getPanicFrequencyFor(Entity entity) { return getPanicFrequency(); }
+    default double getPanicFrequencyFor(BlockState state) { return getPanicFrequency(); }
+    default double getPanicFrequencyFor(ItemStack stack) { return getPanicFrequency(); }
+
     VisibilityMode getEntityVisibilityMode(Entity entity);
+
     boolean isMutualVision(Entity entity);
     boolean isMutualVision(ItemStack stack);
     boolean isMutualVision(BlockState state, @Nullable BlockEntity be);
 
     default boolean isPositionSafeFromLight(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) { return true; }
     default boolean shouldOverrideHostility(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) { return false; }
+    default boolean isTemptedByLight(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) { return false; }
     default boolean hasLightFear() { return false; }
 }

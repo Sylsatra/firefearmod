@@ -45,8 +45,12 @@ public class FireFearGoal extends Goal {
     private double activeFleeSpeed = 1.2;
     private int activeFleeDistance = 8;
     private Entity dangerEntity;
+    private BlockState dangerBlockState;
     private Vec3 lastScanPos = null;
     private boolean lastScanFoundBlockDanger = false;
+    private java.lang.ref.WeakReference<Entity> ignoredEntityRef = null;
+    private BlockPos ignoredBlock = null;
+    private double ignoredToleranceSqr = 0.0;
 
     private static final int REPATH_INTERVAL_TICKS = 12;
     private static final int MAX_LOST_SIGHT_TICKS = 40;
@@ -77,7 +81,17 @@ public class FireFearGoal extends Goal {
 
         this.activeFleeDistance = fearGroup.fleeDistance();
         dangerPos = findNearestThreat(nearest);
-        return dangerPos != null;
+        if (dangerPos == null) return false;
+
+        if (!this.overrideHostilityActive && (mob.getTarget() != null || isBeingTempted(nearest))) {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean isBeingTempted(@Nullable Player nearest) {
+        if (nearest == null) return false;
+        return fearGroup.isTemptedBy(nearest) || fearGroup.isTemptedBy(nearest.getMainHandItem()) || fearGroup.isTemptedBy(nearest.getOffhandItem());
     }
 
     @Override
@@ -111,7 +125,12 @@ public class FireFearGoal extends Goal {
             }
         }
 
-        double stopFleeDistSq = (Math.max(fearGroup.searchRadius(), this.activeFleeDistance) + 2) * (Math.max(fearGroup.searchRadius(), this.activeFleeDistance) + 2);
+        Player nearest = mob.level().getNearestPlayer(mob, fearGroup.searchRadius());
+        if (!this.overrideHostilityActive && (mob.getTarget() != null || isBeingTempted(nearest))) {
+            return false;
+        }
+
+        double stopFleeDistSq = (this.activeFleeDistance + 2) * (this.activeFleeDistance + 2);
         if (mob.position().distanceToSqr(dangerPos) >= stopFleeDistSq) {
             return false;
         }
@@ -131,9 +150,21 @@ public class FireFearGoal extends Goal {
 
     @Override
     public void stop() {
+        com.example.firefearmod.integration.GoalRouteAdapter.cancel(mob, this);
+        if (dangerPos != null) {
+            if (dangerEntity != null) {
+                ignoredEntityRef = new java.lang.ref.WeakReference<>(dangerEntity);
+                ignoredToleranceSqr = mob.position().distanceToSqr(dangerPos);
+                ignoredBlock = null;
+            } else {
+                ignoredBlock = BlockPos.containing(dangerPos);
+                ignoredToleranceSqr = mob.position().distanceToSqr(dangerPos);
+                ignoredEntityRef = null;
+            }
+        }
         dangerPos = null;
-        dangerEntity = null;
-        fleeTarget = null;
+        this.dangerEntity = null;
+        this.dangerBlockState = null;
         repathCooldown = 0;
         lostSightTicks = 0;
         fleeDirection = Vec3.ZERO;
@@ -146,6 +177,7 @@ public class FireFearGoal extends Goal {
 
     @Override
     public void tick() {
+        com.example.firefearmod.integration.GoalRouteAdapter.advance(mob, this);
         if (dangerPos == null) return;
 
             int interval = getUpdateInterval();
@@ -222,79 +254,59 @@ public class FireFearGoal extends Goal {
     }
 
     private Vec3 getFleePos() {
+        if (dangerPos == null) return mob.position();
 
-        if (dangerPos != null && dangerPos.distanceToSqr(mob.position()) < 1.0) {
+        double amp = fearGroup.getPanicAmplitude();
+        double freq = fearGroup.getPanicFrequency();
 
-             if (mob instanceof PathfinderMob pathfinderMob) {
-                 for (int i = 0; i < 10; i++) {
-                     Vec3 candidate = DefaultRandomPos.getPos(pathfinderMob, (int) Math.ceil(fearGroup.searchRadius()), 4);
-                     if (candidate != null) {
-                         BlockPos pos = BlockPos.containing(candidate);
-                         if (isPositionSafeFromLight(pos)) {
-                             return candidate;
-                         }
-                     }
-                 }
-             }
-        }
-    
-        Vec3 baseDirection = fleeDirection;
-        if (baseDirection.lengthSqr() < 1.0e-4 && dangerPos != null) {
-            baseDirection = mob.position().subtract(dangerPos).normalize();
-        }
-        if (baseDirection.lengthSqr() < 1.0e-4) {
-            baseDirection = new Vec3(mob.getRandom().nextDouble() - 0.5, 0, mob.getRandom().nextDouble() - 0.5).normalize();
+        if (dangerEntity != null) {
+            amp = fearGroup.getPanicAmplitudeFor(dangerEntity);
+            freq = fearGroup.getPanicFrequencyFor(dangerEntity);
+        } else if (dangerBlockState != null) {
+            amp = fearGroup.getPanicAmplitudeFor(dangerBlockState);
+            freq = fearGroup.getPanicFrequencyFor(dangerBlockState);
         }
 
+        Vec3 away = mob.position().subtract(dangerPos);
+        double distSqr = mob.position().distanceToSqr(dangerPos);
         double fleeDistance = this.activeFleeDistance;
-        Vec3 desired = mob.position().add(baseDirection.scale(fleeDistance));
+
+        if (amp >= 0.0) {
+            if (distSqr < 0.01 && !fearGroup.isPositionSafeFromLight(mob.level(), mob.blockPosition())) {
+                Vec3 safeTarget = findSafeTarget();
+                if (safeTarget != null) return safeTarget;
+            }
+
+            if (away.lengthSqr() < 1.0e-4) {
+                away = new Vec3(mob.getRandom().nextDouble() - 0.5, 0, mob.getRandom().nextDouble() - 0.5);
+            }
+            away = away.normalize();
+
+            Vec3 perp = new Vec3(-away.z, 0, away.x);
+            if (perp.lengthSqr() < 1.0e-4) perp = new Vec3(1, 0, 0); 
+            perp = perp.normalize();
+
+            double time = (mob.tickCount + mob.getId()) * freq;
+            double offset = Math.sin(time) * amp;
+
+            Vec3 desired = mob.position().add(away.scale(fleeDistance)).add(perp.scale(offset));
+            return new Vec3(desired.x, mob.getY(), desired.z);
+        }
+
         if (mob instanceof PathfinderMob pathfinderMob) {
             if (dangerClusterCenter != null) {
-                Vec3 away = DefaultRandomPos.getPosAway(pathfinderMob, (int) Math.ceil(fleeDistance), 4, dangerClusterCenter);
-                if (away != null) {
-                    return away;
-                }
+                Vec3 awayPos = DefaultRandomPos.getPosAway(pathfinderMob, (int) Math.ceil(fleeDistance), 4, dangerClusterCenter);
+                if (awayPos != null) return awayPos;
             } else if (dangerPos != null) {
-                Vec3 away = DefaultRandomPos.getPosAway(pathfinderMob, (int) Math.ceil(fleeDistance), 4, dangerPos);
-                if (away != null) {
-                    return away;
-                }
+                Vec3 awayPos = DefaultRandomPos.getPosAway(pathfinderMob, (int) Math.ceil(fleeDistance), 4, dangerPos);
+                if (awayPos != null) return awayPos;
             }
         }
-        return new Vec3(desired.x, mob.getY(), desired.z);
+        return mob.position().add(away.scale(fleeDistance));
     }
 
     private boolean isPositionSafeFromLight(BlockPos pos) {
-        if (fearGroup instanceof com.example.firefearmod.trauma.TraumaProfile tp) {
-
-
-
-
-           
-
-
-
-
-           
-
-
-           
-
-
-
-           
-
-
-           
-
-
-           
-
-           
-
-           return fearGroup.isPositionSafeFromLight(mob.level(), pos);
-        }
-        return true;
+        return fearGroup.isPositionSafeFromLight(mob.level(), pos);
     }
 
     private void updateFleePath(boolean force) {
@@ -302,28 +314,38 @@ public class FireFearGoal extends Goal {
             return;
         }
         Vec3 desiredTarget = getFleePos();
-        if (force || fleeTarget == null || fleeTarget.distanceToSqr(desiredTarget) > 1.0) {
+        
+        double amp = fearGroup.getPanicAmplitude();
+        if (dangerEntity != null) amp = fearGroup.getPanicAmplitudeFor(dangerEntity);
+        else if (dangerBlockState != null) amp = fearGroup.getPanicAmplitudeFor(dangerBlockState);
+        
+        double threshold = amp > 0.1 ? 2.5 : 1.0;
+
+        if (force || fleeTarget == null || fleeTarget.distanceToSqr(desiredTarget) > threshold) {
             fleeTarget = desiredTarget;
             moveToFleeTarget(desiredTarget);
-            repathCooldown = REPATH_INTERVAL_TICKS;
+            repathCooldown = amp > 0.1 ? 5 : REPATH_INTERVAL_TICKS;
             return;
         }
 
         PathNavigation navigation = mob.getNavigation();
         if (navigation.isDone() || repathCooldown <= 0) {
             moveToFleeTarget(fleeTarget);
-            repathCooldown = REPATH_INTERVAL_TICKS;
+            repathCooldown = amp > 0.1 ? 5 : REPATH_INTERVAL_TICKS;
         }
     }
 
     private void moveToFleeTarget(Vec3 target) {
+        if (com.example.firefearmod.integration.GoalRouteAdapter.tryMove(mob, BlockPos.containing(target), activeFleeSpeed, null)) return;
         PathNavigation navigation = mob.getNavigation();
         Path path = navigation.createPath(BlockPos.containing(target), 0);
+        boolean moved;
         if (path != null) {
-            navigation.moveTo(path, this.activeFleeSpeed);
+            moved = navigation.moveTo(path, this.activeFleeSpeed);
         } else {
-            navigation.moveTo(target.x, target.y, target.z, this.activeFleeSpeed);
+            moved = navigation.moveTo(target.x, target.y, target.z, this.activeFleeSpeed);
         }
+        if (moved) com.example.firefearmod.integration.GoalRouteAdapter.request(mob, this, this.activeFleeSpeed);
     }
 
     private Vec3 findNearestThreat(@Nullable Player nearestPlayer) {
@@ -349,17 +371,20 @@ public class FireFearGoal extends Goal {
         
 
         if (!fearGroup.isPositionSafeFromLight(level, mob.blockPosition())) {
+             boolean isOverride = fearGroup.shouldOverrideHostility(level, mob.blockPosition());
+             boolean isTempted = fearGroup.isTemptedByLight(level, mob.blockPosition());
 
-
-             bestPriority = 0.0;
-             closestThreatPos = mob.position();
-             closestThreatEntity = null;
-             anyOverrideActive = fearGroup.shouldOverrideHostility(level, mob.blockPosition());
-             
-             bestSpeed = fearGroup.fleeSpeed();
-             bestDistance = fearGroup.fleeDistance();
-             
-             threatCount++;
+             if (isOverride || !isTempted) {
+                 bestPriority = 0.0;
+                 closestThreatPos = mob.position();
+                 closestThreatEntity = null;
+                 anyOverrideActive = isOverride;
+                 
+                 bestSpeed = fearGroup.fleeSpeed();
+                 bestDistance = fearGroup.fleeDistance();
+                 
+                 threatCount++;
+             }
         }
 
         if (lastScanPos != null && mob.position().distanceToSqr(lastScanPos) < 0.01 && !lastScanFoundBlockDanger) {
@@ -368,7 +393,29 @@ public class FireFearGoal extends Goal {
 
         if (!skipBlockScan && canCheckBlocksNow(nearestPlayer) && !shouldSkipBlockCheckBecauseFireTick()) {
             BlockPos mobPos = mob.blockPosition();
-            for (BlockPos checkPos : BlockPos.betweenClosed(mobPos.offset(-radius, -radius / 2, -radius), mobPos.offset(radius, radius / 2, radius))) {
+            java.util.function.Predicate<BlockPos> sections = null;
+            if (level instanceof net.minecraft.server.level.ServerLevel server && fearGroup instanceof FearGroup group) {
+                sections = com.example.firefearmod.integration.CandidateSections.open(server, state -> {
+                    for (var definition : group.fearedBlocks()) {
+                        if (definition.isTag()) {
+                            if (state.is(net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.BLOCK, definition.id()))) return true;
+                        } else if (net.minecraftforge.registries.ForgeRegistries.BLOCKS.getKey(state.getBlock()) != null
+                            && net.minecraftforge.registries.ForgeRegistries.BLOCKS.getKey(state.getBlock()).equals(definition.id())) return true;
+                    }
+                    return false;
+                });
+            }
+            BlockPos.MutableBlockPos checkPos = new BlockPos.MutableBlockPos();
+            int minX = mobPos.getX() - radius, maxX = mobPos.getX() + radius;
+            int minY = mobPos.getY() - radius / 2, maxY = mobPos.getY() + radius / 2;
+            for (int z = mobPos.getZ() - radius; z <= mobPos.getZ() + radius; z++)
+                for (int y = minY; y <= maxY; y++)
+                    for (int x = minX; x <= maxX; x++) {
+                checkPos.set(x, y, z);
+                if (sections != null && !sections.test(checkPos)) {
+                    x = Math.min(maxX, x | 15);
+                    continue;
+                }
                 BlockState blockState = level.getBlockState(checkPos);
                 if (!blockState.isAir()) {
                     BlockEntity blockEntity = blockState.hasBlockEntity() ? level.getBlockEntity(checkPos) : null;
@@ -397,10 +444,20 @@ public class FireFearGoal extends Goal {
                         Vec3 threatPos = Vec3.atCenterOf(checkPos);
                         if (VisionHelper.canSeePosition(mob, threatPos, true)) {
                             double distSqr = mob.position().distanceToSqr(threatPos);
+
+                            if (ignoredBlock != null && ignoredBlock.equals(checkPos)) {
+                                if (distSqr >= ignoredToleranceSqr - 0.5) {
+                                    continue;
+                                } else {
+                                    ignoredBlock = null;
+                                }
+                            }
+
                             if (distSqr < bestPriority) {
                                 bestPriority = distSqr;
                                 closestThreatPos = threatPos;
                                 closestThreatEntity = null;
+                                dangerBlockState = blockState;
                                 bestSpeed = fearGroup.getFleeSpeedFor(blockState);
                                 bestDistance = fearGroup.getFleeDistanceFor(blockState);
                             }
@@ -472,6 +529,20 @@ public class FireFearGoal extends Goal {
                     continue;
                 }
                 
+                double distSqrEntity = mob.distanceToSqr(entity);
+                if (ignoredEntityRef != null) {
+                    Entity ignored = ignoredEntityRef.get();
+                    if (ignored != null && ignored == entity) {
+                        if (distSqrEntity >= ignoredToleranceSqr - 0.5) {
+                            continue;
+                        } else {
+                            ignoredEntityRef = null;
+                        }
+                    } else if (ignored == null) {
+                        ignoredEntityRef = null;
+                    }
+                }
+                
                 IFearProfile.VisibilityMode mode = isFeared ? fearGroup.getEntityVisibilityMode(entity) : IFearProfile.VisibilityMode.LOOK_BASED;
                 
                 boolean mutualNeeded = fearGroup.isMutualVision(entity) || (heldFear != null && heldFear.mutualVision());
@@ -521,10 +592,7 @@ public class FireFearGoal extends Goal {
 
         double vertical = Math.max(3.0, radius * 0.75);
         AABB playerBox = mob.getBoundingBox().inflate(radius, vertical, radius);
-        List<Player> players = java.util.Collections.emptyList();
-        if (nearestPlayer != null && mob.distanceToSqr(nearestPlayer) <= (Math.max(radius, vertical) * Math.max(radius, vertical))) {
-             players = level.getEntitiesOfClass(Player.class, playerBox);
-        }
+        List<Player> players = level.getEntitiesOfClass(Player.class, playerBox);
 
         for (Player player : players) {
             if (player.isCreative() || player.isSpectator()) continue;
@@ -583,6 +651,19 @@ public class FireFearGoal extends Goal {
                  }
                  
                  double distSqr = mob.distanceToSqr(player);
+                 if (ignoredEntityRef != null) {
+                     Entity ignored = ignoredEntityRef.get();
+                     if (ignored != null && ignored == player) {
+                         if (distSqr >= ignoredToleranceSqr - 0.5) {
+                             continue;
+                         } else {
+                             ignoredEntityRef = null;
+                         }
+                     } else if (ignored == null) {
+                         ignoredEntityRef = null;
+                     }
+                 }
+
                  if (distSqr < bestPriority) {
                      bestPriority = distSqr;
                      closestThreatPos = player.getEyePosition();
@@ -738,5 +819,74 @@ private FearSourceDefinition getHeldFearSource(net.minecraft.world.entity.Living
             return 10;
         }
         return 5;
+    }
+
+    @Nullable
+    protected Vec3 findSafeTarget() {
+        Level level = this.mob.level();
+        
+        if (this.fleeTarget != null) {
+            BlockPos currentTargetPos = BlockPos.containing(this.fleeTarget);
+            if (this.fearGroup.isPositionSafeFromLight(level, currentTargetPos) && 
+                this.mob.position().distanceToSqr(this.fleeTarget) > 2.0) {
+                 return this.fleeTarget;
+            }
+        }
+
+        net.minecraft.util.RandomSource random = this.mob.getRandom();
+        BlockPos origin = this.mob.blockPosition();
+        int radius = Math.max(this.fearGroup.searchRadius(), 6); 
+        
+        Vec3 forward = this.mob.getLookAngle();
+        Vec3 bestSafePos = null;
+        double bestSafeScore = -Double.MAX_VALUE;
+
+        Vec3 bestUnsafePos = null;
+        int bestLightLevel = 255; 
+        double bestUnsafeScore = -Double.MAX_VALUE;
+
+        int currentLight = getLightScore(level, origin);
+
+        for (int i = 0; i < 30; i++) {
+            int dx = random.nextInt(radius * 2 + 1) - radius;
+            int dy = random.nextInt(5) - 2;
+            int dz = random.nextInt(radius * 2 + 1) - radius;
+            BlockPos candidate = origin.offset(dx, dy, dz);
+
+            if (level.getBlockState(candidate).isAir() && level.getBlockState(candidate.above()).isAir()) {
+                boolean safe = this.fearGroup.isPositionSafeFromLight(level, candidate);
+                int light = getLightScore(level, candidate);
+                
+                Vec3 candidateVec = Vec3.atCenterOf(candidate);
+                Vec3 directionToCandidate = candidateVec.subtract(this.mob.position()).normalize();
+                double dot = forward.dot(directionToCandidate);
+                double distSqr = this.mob.position().distanceToSqr(candidateVec);
+                double score = dot * 2.0 + Math.min(distSqr, 100.0) * 0.05;
+
+                if (safe) {
+                    if (score > bestSafeScore) {
+                        bestSafeScore = score;
+                        bestSafePos = candidateVec;
+                    }
+                } else if (light < currentLight) { 
+                    if (light < bestLightLevel) {
+                        bestLightLevel = light;
+                        bestUnsafeScore = score;
+                        bestUnsafePos = candidateVec;
+                    } else if (light == bestLightLevel && score > bestUnsafeScore) {
+                        bestUnsafeScore = score;
+                        bestUnsafePos = candidateVec;
+                    }
+                }
+            }
+        }
+        
+        return bestSafePos != null ? bestSafePos : bestUnsafePos; 
+    }
+
+    private int getLightScore(Level level, BlockPos pos) {
+        int blockLight = level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos);
+        int skyLight = level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos) - level.getSkyDarken();
+        return blockLight + Math.max(0, skyLight);
     }
 }

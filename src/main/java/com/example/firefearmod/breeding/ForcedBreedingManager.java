@@ -46,9 +46,8 @@ public class ForcedBreedingManager extends SimpleJsonResourceReloadListener {
                 String mobStr = GsonHelper.getAsString(obj, "mob");
                 String childStr = obj.has("child") ? GsonHelper.getAsString(obj, "child") : mobStr;
 
-                // Optional player-held item (kept for backwards compatibility, but ignored by rule lookup)
+                // Kept for compatibility with older data packs; not used when selecting rules.
                 String itemStr = obj.has("item") ? GsonHelper.getAsString(obj, "item") : null;
-                // New: optional required held item on parents
                 String requiredHeldStr = obj.has("require_held_item") ? GsonHelper.getAsString(obj, "require_held_item") : null;
 
                 ResourceLocation mobId = new ResourceLocation(mobStr);
@@ -95,7 +94,6 @@ public class ForcedBreedingManager extends SimpleJsonResourceReloadListener {
             if (!rule.enabled()) {
                 continue;
             }
-            // We intentionally ignore the player's held item; forced breeding is controlled by parent-held items only.
             result.add(rule);
         }
         return result;

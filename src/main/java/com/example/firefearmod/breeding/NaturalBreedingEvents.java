@@ -1,5 +1,7 @@
 package com.example.firefearmod.breeding;
 
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.MobSpawnType;
 import com.example.firefearmod.config.ConfigHolder;
 import com.example.firefearmod.trauma.ITraumaData;
 import com.example.firefearmod.trauma.TraumaCapability;
@@ -70,7 +72,6 @@ public class NaturalBreedingEvents {
                 continue;
             }
 
-            // Check cooldown on partner as well
             CompoundTag partnerRoot = partner.getPersistentData();
             CompoundTag partnerBreeding = partnerRoot.getCompound(BREEDING_TAG);
             String partnerKey = NATURAL_PREFIX + rule.id();
@@ -78,7 +79,6 @@ public class NaturalBreedingEvents {
                 continue;
             }
 
-            // Check nearby children count
             ResourceLocation childId = rule.child();
             EntityType<?> childType = ForgeRegistries.ENTITY_TYPES.getValue(childId);
             if (childType == null) {
@@ -91,12 +91,13 @@ public class NaturalBreedingEvents {
                 continue;
             }
 
-            // Spawn child as baby when possible
             EntityType<?> type = childType;
             if (!(type.create(level) instanceof Mob child)) {
                 continue;
             }
             if (child instanceof AgeableMob ageableChild) {
+                // Sets species data such as the strength of a llama, which vanilla breeding needs later.
+                ageableChild.finalizeSpawn((ServerLevel) level, level.getCurrentDifficultyAt(mob.blockPosition()), MobSpawnType.BREEDING, null, null);
                 ageableChild.setBaby(true);
             } else if (child instanceof Zombie zombieChild) {
                 zombieChild.setBaby(true);
@@ -107,7 +108,6 @@ public class NaturalBreedingEvents {
             child.moveTo(x, y, z, 0.0f, 0.0f);
             level.addFreshEntity(child);
 
-            // Trauma inheritance
             ITraumaData childData = TraumaCapability.get(child).orElse(null);
             ITraumaData dataA = TraumaCapability.get(mob).orElse(null);
             ITraumaData dataB = TraumaCapability.get(partner).orElse(null);
@@ -125,13 +125,12 @@ public class NaturalBreedingEvents {
                 childData.clampStages(maxStagesGlobal);
             }
 
-            // Apply cooldown to both parents
             breeding.putInt(key, rule.cooldownTicks());
             partnerBreeding.putInt(partnerKey, rule.cooldownTicks());
             if (!partnerRoot.contains(BREEDING_TAG, Tag.TAG_COMPOUND)) {
                 partnerRoot.put(BREEDING_TAG, partnerBreeding);
             }
-            break; // Only one breeding attempt per tick per mob
+            break;
         }
 
         if (!hadBreedingTag || !root.contains(BREEDING_TAG, Tag.TAG_COMPOUND)) {

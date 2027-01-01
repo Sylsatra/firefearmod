@@ -1,0 +1,11 @@
+{
+  "group_id": "firefearmod:llama_people",
+  "mobs": [{"id": "minecraft:llama"}],
+  "default_witness_radius": 12.0,
+  "stages": [
+    {"flee_speed": 1.2, "search_radius": 12, "fears": []},
+    {"flee_speed": 1.5, "search_radius": 12,
+     "requirements": [{"type": "hurt_by_entity", "entity": {"id": "minecraft:player"}}],
+     "fears": [{"type": "entity", "id": "minecraft:player", "visibility_mode": "ALWAYS"}]}
+  ]
+}

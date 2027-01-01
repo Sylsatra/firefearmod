@@ -22,4 +22,7 @@ public interface ITraumaData {
 
     java.util.List<ResourceLocation> getCachedGroups();
     void setCachedGroups(java.util.List<ResourceLocation> groups);
+
+    java.util.UUID getLastOwnerUUID();
+    void setLastOwnerUUID(java.util.UUID uuid);
 }

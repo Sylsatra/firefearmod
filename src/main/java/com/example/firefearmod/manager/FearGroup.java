@@ -1,6 +1,7 @@
 package com.example.firefearmod.manager;
 
 import com.electronwill.nightconfig.core.Config;
+import com.example.firefearmod.api.JavaPredicates;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
@@ -10,6 +11,7 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -30,6 +32,8 @@ public record FearGroup(
         double fleeSpeed,
         int searchRadius,
         int fleeDistance,
+        double panicAmplitude,
+        double panicFrequency,
         List<MobDefinition> mobs,
         List<MobDefinition> blacklist,
         List<FearSourceDefinition> fearedBlocks,
@@ -43,8 +47,9 @@ public record FearGroup(
         double fleeSpeed = config.getOptional("flee_speed").map(o -> ((Number) o).doubleValue()).orElse(1.2);
         int searchRadius = config.getOptional("search_radius").map(o -> ((Number) o).intValue()).orElse(8);
         int fleeDistance = config.getOptional("flee_distance").map(o -> ((Number) o).intValue()).orElse(searchRadius);
-        List<MobDefinition> mobs = ((List<Config>) config.get("mobs")).stream()
-                .map(MobDefinition::fromConfig).collect(Collectors.toList());
+        double panicAmplitude = config.getOptional("panic_amplitude").map(o -> ((Number)o).doubleValue()).orElse(IFearProfile.DEFAULT_PANIC_AMPLITUDE);
+        double panicFrequency = config.getOptional("panic_frequency").map(o -> ((Number)o).doubleValue()).orElse(IFearProfile.DEFAULT_PANIC_FREQUENCY);
+        List<MobDefinition> mobs = config.getOptional("mobs").map(o -> ((List<Config>)o).stream().map(MobDefinition::fromConfig).collect(Collectors.toList())).orElse(List.of());
         List<MobDefinition> blacklist = config.getOptional("blacklist")
                 .map(o -> (List<Config>) o)
                 .map(list -> list.stream().map(MobDefinition::fromConfig).collect(Collectors.toList()))
@@ -59,7 +64,7 @@ public record FearGroup(
                 .orElse(List.of());
         List<FearSourceDefinition> fearedLights = ((List<Config>) config.getOptional("feared_lights").orElse(List.of())).stream()
                 .map(FearSourceDefinition::fromConfig).collect(Collectors.toList());
-        return new FearGroup(groupId, fleeSpeed, searchRadius, fleeDistance, mobs, blacklist, fearedBlocks, fearedItems, fearedEntities, fearedLights);
+        return new FearGroup(groupId, fleeSpeed, searchRadius, fleeDistance, panicAmplitude, panicFrequency, mobs, blacklist, fearedBlocks, fearedItems, fearedEntities, fearedLights);
     }
 
     public int getMatchScore(Mob mob) {
@@ -233,6 +238,22 @@ public record FearGroup(
     }
 
     @Override
+    public boolean isTemptedByLight(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) {
+        if (!FearGroupManager.isLightFearEnabledForGroup(this)) return false;
+        
+        int blockLight = level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos);
+        int skyLight = level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos) - level.getSkyDarken();
+        if (skyLight < 0) skyLight = 0;
+        
+        for (FearSourceDefinition def : fearedLights) {
+            if (def.matchesLight(blockLight, skyLight) && def.temptation()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
     public boolean shouldOverrideHostility(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos) {
         if (!FearGroupManager.isLightFearEnabledForGroup(this)) return false;
         
@@ -259,7 +280,10 @@ public record FearGroup(
         return false;
     }
 
-    public record MobDefinition(ResourceLocation id, @Nullable String customName, @Nullable CompoundTag nbt, List<NbtRule> nbtRules) {
+    public record MobDefinition(ResourceLocation id, @Nullable String customName, @Nullable CompoundTag nbt, List<NbtRule> nbtRules, @Nullable JavaPredicates.Rule javaRule) {
+        public MobDefinition(ResourceLocation id, String customName, CompoundTag nbt, List<NbtRule> rules) {
+            this(id, customName, nbt, rules, null);
+        }
         public MobDefinition(ResourceLocation id, @Nullable String customName, @Nullable CompoundTag nbt) {
             this(id, customName, nbt, java.util.Collections.emptyList());
         }
@@ -277,35 +301,30 @@ public record FearGroup(
                     .map(o -> (List<Config>) o)
                     .map(list -> list.stream().map(NbtRule::fromConfig).collect(Collectors.toList()))
                     .orElse(List.of());
-            return new MobDefinition(id, customName, nbt, rules);
+            return new MobDefinition(id, customName, nbt, rules, JavaPredicates.resolve(config));
         }
 
         public int getMatchScore(Mob mob, ResourceLocation mobId) {
             if (!this.id.equals(mobId)) return -1;
             
-            boolean nameMatch = (this.customName == null) || (mob.hasCustomName() && mob.getName().getString().equals(this.customName));
-            boolean nbtMatch = (this.nbt == null) || (NbtUtils.compareNbt(this.nbt, mob.saveWithoutId(new CompoundTag()), true));
-
-            boolean rulesMatch = true;
-            if (!nbtRules.isEmpty()) {
-                CompoundTag mobTag = new CompoundTag();
-                mob.saveWithoutId(mobTag);
-                for (NbtRule rule : nbtRules) {
-                    if (!rule.matches(mobTag)) {
-                        rulesMatch = false;
-                        break;
-                    }
+            if (customName != null && (!mob.hasCustomName() || !mob.getName().getString().equals(customName))) return -1;
+            if (javaRule != null && !javaRule.entity().test(mob)) return -1;
+            if (nbt != null || !nbtRules.isEmpty()) {
+                CompoundTag mobTag = mob.saveWithoutId(new CompoundTag());
+                if (mob instanceof TamableAnimal tamable && tamable.isTame() && tamable.getOwnerUUID() != null) {
+                    var uuid = tamable.getOwnerUUID();
+                    if (!mobTag.contains("Owner")) mobTag.putUUID("Owner", uuid);
+                    if (!mobTag.contains("OwnerUUID")) mobTag.putUUID("OwnerUUID", uuid);
+                    if (!mobTag.contains("OwnerId")) mobTag.putUUID("OwnerId", uuid);
                 }
+                if (nbt != null && !NbtUtils.compareNbt(nbt, mobTag, true)) return -1;
+                for (NbtRule rule : nbtRules) if (!rule.matches(mobTag)) return -1;
             }
-
-            if (!nameMatch || !nbtMatch || !rulesMatch) {
-                return -1;
-            }
-
             int score = 0;
             if (this.customName != null) score += 2;
             if (this.nbt != null) score += 1;
             if (!this.nbtRules.isEmpty()) score += this.nbtRules.size();
+            if (javaRule != null) score += 1;
             return score;
         }
     }
@@ -313,7 +332,13 @@ public record FearGroup(
     public enum LightMode { ABOVE, BELOW }
     public enum LightLayer { BLOCK, SKY, ANY }
 
-    public record FearSourceDefinition(ResourceLocation id, boolean isTag, @Nullable String customName, @Nullable Config states, @Nullable CompoundTag nbt, boolean fearOverride, boolean passiveTemptation, boolean activeTemptation, boolean mutualVision, @Nullable Integer searchRadius, @Nullable LightMode lightMode, int lightThreshold, LightLayer lightLayer) {
+    public record FearSourceDefinition(ResourceLocation id, boolean isTag, @Nullable String customName, @Nullable Config states, @Nullable CompoundTag nbt, boolean fearOverride, boolean passiveTemptation, boolean activeTemptation, boolean mutualVision, @Nullable Integer searchRadius, @Nullable Double panicAmplitude, @Nullable Double panicFrequency, @Nullable LightMode lightMode, int lightThreshold, LightLayer lightLayer, @Nullable JavaPredicates.Rule javaRule) {
+        public FearSourceDefinition(ResourceLocation id, boolean isTag, String customName, Config states, CompoundTag nbt,
+                boolean fearOverride, boolean passiveTemptation, boolean activeTemptation, boolean mutualVision,
+                Integer searchRadius, Double panicAmplitude, Double panicFrequency, LightMode lightMode, int lightThreshold, LightLayer lightLayer) {
+            this(id, isTag, customName, states, nbt, fearOverride, passiveTemptation, activeTemptation, mutualVision,
+                searchRadius, panicAmplitude, panicFrequency, lightMode, lightThreshold, lightLayer, null);
+        }
         public static FearSourceDefinition fromConfig(Config config) {
             String idStr = config.getOptional("id").map(String::valueOf).orElse("");
             String type = config.getOptional("type").map(String::valueOf).orElse("");
@@ -356,7 +381,9 @@ public record FearGroup(
             boolean activeTemptation = config.getOptional("is_tempted_by").map(o -> (Boolean) o).orElse(false);
             boolean mutualVision = config.getOptional("mutual_vision").map(o -> (Boolean) o).orElse(false);
             Integer searchRadius = config.getOptional("search_radius").map(o -> ((Number)o).intValue()).orElse(null);
-            return new FearSourceDefinition(id, isTag, customName, states, nbt, fearOverride, passiveTemptation, activeTemptation, mutualVision, searchRadius, lightMode, lightThreshold, lightLayer);
+            Double panicAmplitude = config.getOptional("panic_amplitude").map(o -> ((Number)o).doubleValue()).orElse(null);
+            Double panicFrequency = config.getOptional("panic_frequency").map(o -> ((Number)o).doubleValue()).orElse(null);
+            return new FearSourceDefinition(id, isTag, customName, states, nbt, fearOverride, passiveTemptation, activeTemptation, mutualVision, searchRadius, panicAmplitude, panicFrequency, lightMode, lightThreshold, lightLayer, JavaPredicates.resolve(config));
         }
         
         public boolean temptation() {
@@ -397,6 +424,7 @@ public record FearGroup(
                         if (value.isEmpty() || !blockState.getValue(property).equals(value.get())) { return false; }
                     }
                 }
+                if (javaRule != null && !javaRule.block().test(blockState, blockEntity)) return false;
                 if (nbt != null) {
                     if (blockEntity == null) return false;
                     CompoundTag blockNbt = blockEntity.saveWithoutMetadata();
@@ -412,6 +440,7 @@ public record FearGroup(
                     if (!this.id.equals(targetId)) return false;
                 }
                 if (this.customName != null && (!itemStack.hasCustomHoverName() || !itemStack.getHoverName().getString().equals(this.customName))) return false;
+                if (javaRule != null && !javaRule.item().test(itemStack)) return false;
                 if (this.nbt != null) {
                     CompoundTag itemNbt = itemStack.getTag();
                     if (itemNbt == null || !NbtUtils.compareNbt(this.nbt, itemNbt, true)) return false;
@@ -442,9 +471,18 @@ public record FearGroup(
                     if (!entity.hasCustomName() || !entity.getCustomName().getString().equals(this.customName)) return false;
                 }
             }
+            if (javaRule != null && !javaRule.entity().test(entity)) return false;
             if (this.nbt != null) {
                 CompoundTag entityNbt = new CompoundTag();
                 entity.saveWithoutId(entityNbt);
+                
+                if (entity instanceof TamableAnimal tamable && tamable.isTame() && tamable.getOwnerUUID() != null) {
+                    java.util.UUID uuid = tamable.getOwnerUUID();
+                    if (!entityNbt.contains("Owner")) entityNbt.putUUID("Owner", uuid);
+                    if (!entityNbt.contains("OwnerUUID")) entityNbt.putUUID("OwnerUUID", uuid);
+                    if (!entityNbt.contains("OwnerId")) entityNbt.putUUID("OwnerId", uuid);
+                }
+                
                 if (!NbtUtils.compareNbt(this.nbt, entityNbt, true)) return false;
             }
             return true;
